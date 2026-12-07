@@ -7,6 +7,10 @@
 
 It has two parts. A **C++17 REST API** (Crow + libcurl) does the data collection and analysis. A **React dashboard** displays the results.
 
+### 🌐 Live demo: **[espressoengine.vercel.app](https://espressoengine.vercel.app)**
+
+Try it with any username, e.g. [espressoengine.vercel.app/?user=octocat](https://espressoengine.vercel.app/?user=octocat). The backend runs on a free plan that sleeps when idle, so the first request after a quiet period can take about 50 seconds. See [Deployment](#deployment) for how it is hosted.
+
 ---
 
 ## Features
@@ -45,6 +49,7 @@ React dashboard (Vite)  ──HTTP/JSON──▶  Crow REST server (C++17, :1808
 EspressoEngine/
 ├── main.cpp                    # Crow server: routes, JSON responses, error handling
 ├── CMakeLists.txt              # espresso_core library, server, tests
+├── Dockerfile                  # Container image for the backend (used by Render)
 ├── src/
 │   ├── github/                 # GitHubService: API client
 │   ├── analytics/              # ProductivityAnalyzer: metrics and score
@@ -138,6 +143,42 @@ npm run dev                     # http://localhost:5173 (proxies /api to the bac
 
 Open `http://localhost:5173/?user=<github-username>`. To point a production build at a deployed backend, set `VITE_API_URL` (see `frontend/.env.example`).
 
+## Deployment
+
+The live site is split across two free hosts, one per part of the app.
+
+```
+Browser ──▶ Vercel (React dashboard, static files)
+               │  VITE_API_URL
+               ▼
+            Render (C++ Crow server in Docker) ──▶ GitHub REST API
+```
+
+| Part | Host | URL |
+|---|---|---|
+| Dashboard | Vercel (Hobby, free) | https://espressoengine.vercel.app |
+| REST API | Render web service (free, Singapore) | https://espressoengine-api.onrender.com/api/health |
+
+### Why this setup
+
+- **The backend is a long-running C++ server**, not serverless functions, so it needs a host that runs a container all the time. Render runs any Dockerfile on its free plan.
+- **The dashboard is just static files** after `npm run build`, which Vercel serves from a global CDN and rebuilds automatically on every push.
+- **Splitting them keeps each part simple:** no code changes were needed. The server already reads `PORT` from the environment and sends `Access-Control-Allow-Origin: *`, and the dashboard already reads `VITE_API_URL`.
+- **A GitHub token is required in production.** Free hosts share outgoing IP addresses, and GitHub's unauthenticated limit (60 requests/hour) is counted per IP, so it is used up by other tenants. A token raises the limit to 5,000 requests/hour for this app alone.
+
+### How it was deployed
+
+1. **Dockerfile.** A two-stage [`Dockerfile`](Dockerfile): an Ubuntu 24.04 build stage installs the compiler, CMake, libcurl, OpenSSL, nlohmann/json and Asio and builds the server (tests off); a slim runtime stage holds only the binary plus `libcurl4t64`, `libssl3t64` and CA certificates. It listens on port `10000`.
+2. **Backend on Render.** New → Web Service → *Public Git Repository* (`https://github.com/rawatsneha7/EspressoEngine`), branch `main`, runtime Docker (auto-detected), region Singapore, instance type Free.
+3. **GitHub token.** A classic personal access token with **no scopes** (read-only public data), added in Render → Environment as `GITHUB_TOKEN`, then *Save, rebuild, and deploy*.
+4. **Dashboard on Vercel.** Add New Project → import this repo, root directory `frontend`, preset Vite, environment variable `VITE_API_URL=https://espressoengine-api.onrender.com`, Deploy.
+
+### Updating the live site
+
+- **Frontend:** pushing to `main` redeploys Vercel automatically.
+- **Backend:** Render was connected as a public repo, so it does not auto-deploy. After changing C++ code, open the service on Render and click **Manual Deploy → Deploy latest commit**.
+- **Token:** if the token is revoked or expires, lookups fail with `429 rate limit`. Create a new no-scope token and replace `GITHUB_TOKEN` on Render.
+
 ## Tech stack
 
 **Backend:** C++17 · Crow · libcurl · nlohmann/json · CMake · GitHub REST API
@@ -149,4 +190,5 @@ Open `http://localhost:5173/?user=<github-username>`. To point a production buil
 - [ ] Commit-level analytics (commit frequency, contribution streaks)
 - [ ] Persistent cache (SQLite or Redis)
 - [ ] Compare two developers side by side
-- [ ] Docker image and one-click deployment
+- [x] Docker image and live deployment (Render + Vercel)
+- [ ] One-click deploy button

@@ -1,16 +1,15 @@
 {
-  "name": "my-dashboard",
+  "name": "espresso-engine-dashboard",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "lint": "eslint frontend",
+    "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
-    "firebase": "^12.13.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
   },

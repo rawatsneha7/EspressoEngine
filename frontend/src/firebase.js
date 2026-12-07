@@ -1,19 +1,17 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 
-// Ye config aapne image_7993d4.png mein dekha tha
+// Firebase config is read from frontend/.env (see .env.example)
 const firebaseConfig = {
-  apiKey: "AIzaSyBwx88ux7b1mJYgpcef5bKDTSWSIArTZo",
-  authDomain: "dashboard-660bf.firebaseapp.com",
-  projectId: "dashboard-660bf",
-  storageBucket: "dashboard-660bf.firebasestorage.app",
-  messagingSenderId: "103334257511",
-  appId: "1:103334257511:web:90e2660de5220c9e1f21c2"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-// Firebase ko initialize karein
 const app = initializeApp(firebaseConfig);
 
-// Authentication aur Providers ko export karein
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

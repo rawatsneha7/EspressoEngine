@@ -1,156 +1,134 @@
-#include "crow/app.h"
+// EspressoEngine: developer productivity analytics over the GitHub REST API.
 
-#include "src/github/GitHubService.h"
-#include "src/analytics/ProductivityAnalyzer.h"
+#include "crow/app.h"
 
 #include <nlohmann/json.hpp>
 
+#include <cstdlib>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "src/ai/AIInsights.h"
+#include "src/analytics/ProductivityAnalyzer.h"
+#include "src/api/JsonMappers.h"
+#include "src/export/ReportExporter.h"
+#include "src/github/GitHubService.h"
+
 using json = nlohmann::json;
 
+namespace {
+
+crow::response jsonResponse(int status, const json& body) {
+    crow::response res(status, body.dump(2));
+    res.set_header("Content-Type", "application/json");
+    res.set_header("Access-Control-Allow-Origin", "*");
+    return res;
+}
+
+crow::response errorResponse(int status, const std::string& message) {
+    return jsonResponse(status, {{"error", message}, {"status", status}});
+}
+
+// Fetches the user's repositories and runs `handler`; GitHub failures become JSON errors.
+crow::response withRepos(GitHubService& github, const std::string& username,
+                         const std::function<crow::response(const std::vector<Repo>&)>& handler) {
+    try {
+        return handler(github.fetchUserRepos(username));
+    } catch (const GitHubError& e) {
+        return errorResponse(e.status(), e.what());
+    } catch (const std::exception& e) {
+        return errorResponse(500, std::string("Internal error: ") + e.what());
+    }
+}
+
+json languagesJson(const std::map<std::string, int>& stats) {
+    json out = json::object();
+    for (const auto& [language, count] : stats) out[language] = count;
+    return out;
+}
+
+int portFromEnv() {
+    const char* port = std::getenv("PORT");
+    return port ? std::atoi(port) : 18080;
+}
+
+}  // namespace
+
 int main() {
-
     crow::SimpleApp app;
+    GitHubService github;
 
-    GitHubService githubService;
-
-    ProductivityAnalyzer analyzer;
-
-    // Home Route
-    CROW_ROUTE(app, "/")([]() {
-
-        return "EspressoEngine Backend Running!";
+    CROW_ROUTE(app, "/")([] {
+        return jsonResponse(200, {{"service", "EspressoEngine"},
+                                  {"status", "running"},
+                                  {"endpoints", {"/api/health",
+                                                 "/api/dashboard/<username>",
+                                                 "/api/analytics/<username>",
+                                                 "/api/repos/<username>",
+                                                 "/api/languages/<username>",
+                                                 "/api/insights/<username>",
+                                                 "/api/report/<username>?format=csv|txt"}}});
     });
 
-    // Analytics API
-    CROW_ROUTE(app, "/api/analytics/<string>")
-    ([&](std::string username) -> crow::response {
+    CROW_ROUTE(app, "/api/health")([] { return jsonResponse(200, {{"status", "ok"}}); });
 
-        std::vector<Repo> repos =
-                githubService.fetchUserRepos(username);
-
-        int totalStars =
-                analyzer.calculateTotalStars(repos);
-
-        int totalForks =
-                analyzer.calculateTotalForks(repos);
-
-        std::string topLanguage =
-                analyzer.mostUsedLanguage(repos);
-
-        double productivityScore =
-                analyzer.calculateProductivityScore(repos);
-
-        json response = {
-
-            {"project", "EspressoEngine"},
-            {"username", username},
-            {"totalRepos", repos.size()},
-            {"totalStars", totalStars},
-            {"totalForks", totalForks},
-            {"topLanguage", topLanguage},
-            {"productivityScore", productivityScore}
-        };
-
-        return crow::response(response.dump(4));
+    // Everything the dashboard needs in one call.
+    CROW_ROUTE(app, "/api/dashboard/<string>")([&](const std::string& username) {
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            ProductivityAnalyzer analyzer;
+            AIInsights insights(analyzer);
+            return jsonResponse(200, {{"username", username},
+                                      {"analytics", analyzer.summarize(repos)},
+                                      {"topRepository", analyzer.getTopRepository(repos)},
+                                      {"languages", languagesJson(analyzer.getLanguageStats(repos))},
+                                      {"insights", insights.generateInsights(repos)},
+                                      {"repos", repos}});
+        });
     });
 
-    // Repositories API
-    CROW_ROUTE(app, "/api/repos/<string>")
-    ([&](std::string username) -> crow::response {
-
-        std::vector<Repo> repos =
-                githubService.fetchUserRepos(username);
-
-        json response = json::array();
-
-        for(const auto& repo : repos) {
-
-            response.push_back({
-
-                {"name", repo.name},
-                {"language", repo.language},
-                {"stars", repo.stars},
-                {"forks", repo.forks},
-                {"issues", repo.issues}
-            });
-        }
-
-        return crow::response(response.dump(4));
+    CROW_ROUTE(app, "/api/analytics/<string>")([&](const std::string& username) {
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            json body = ProductivityAnalyzer().summarize(repos);
+            body["username"] = username;
+            return jsonResponse(200, body);
+        });
     });
 
-    CROW_ROUTE(app, "/api/languages/<string>")
-([&](std::string username) -> crow::response {
+    CROW_ROUTE(app, "/api/repos/<string>")([&](const std::string& username) {
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            return jsonResponse(200, repos);
+        });
+    });
 
-    std::vector<Repo> repos =
-            githubService.fetchUserRepos(username);
+    CROW_ROUTE(app, "/api/languages/<string>")([&](const std::string& username) {
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            return jsonResponse(200, languagesJson(ProductivityAnalyzer().getLanguageStats(repos)));
+        });
+    });
 
-    auto stats =
-            analyzer.getLanguageStats(repos);
+    CROW_ROUTE(app, "/api/insights/<string>")([&](const std::string& username) {
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            ProductivityAnalyzer analyzer;
+            return jsonResponse(200, AIInsights(analyzer).generateInsights(repos));
+        });
+    });
 
-    json response;
+    // Downloadable report: ?format=csv (default) or ?format=txt
+    CROW_ROUTE(app, "/api/report/<string>")([&](const crow::request& req, const std::string& username) {
+        const char* format = req.url_params.get("format");
+        const bool text = format && std::string(format) == "txt";
+        return withRepos(github, username, [&](const std::vector<Repo>& repos) {
+            crow::response res(200, text ? ReportExporter::toText(username, repos)
+                                         : ReportExporter::toCSV(repos));
+            res.set_header("Content-Type", text ? "text/plain; charset=utf-8" : "text/csv; charset=utf-8");
+            res.set_header("Content-Disposition", "attachment; filename=\"" + username + "-report." +
+                                                      (text ? "txt" : "csv") + "\"");
+            res.set_header("Access-Control-Allow-Origin", "*");
+            return res;
+        });
+    });
 
-    for(const auto& pair : stats) {
-
-        response[pair.first] = pair.second;
-    }
-
-    return crow::response(response.dump(4));
-});
-    CROW_ROUTE(app, "/api/dashboard/<string>")
-([&](std::string username) -> crow::response {
-
-    std::vector<Repo> repos =
-            githubService.fetchUserRepos(username);
-
-    int totalStars =
-            analyzer.calculateTotalStars(repos);
-
-    int totalForks =
-            analyzer.calculateTotalForks(repos);
-
-    std::string topLanguage =
-            analyzer.mostUsedLanguage(repos);
-
-    double productivityScore =
-            analyzer.calculateProductivityScore(repos);
-
-    Repo topRepo =
-            analyzer.getTopRepository(repos);
-
-    auto languageStats =
-            analyzer.getLanguageStats(repos);
-
-    json response;
-
-    response["project"] = "EspressoEngine";
-    response["username"] = username;
-
-    response["analytics"] = {
-            {"totalRepos", repos.size()},
-            {"totalStars", totalStars},
-            {"totalForks", totalForks},
-            {"topLanguage", topLanguage},
-            {"productivityScore", productivityScore}
-    };
-
-    response["topRepository"] = {
-            {"name", topRepo.name},
-            {"language", topRepo.language},
-            {"stars", topRepo.stars},
-            {"forks", topRepo.forks},
-            {"issues", topRepo.issues}
-    };
-
-    for(const auto& pair : languageStats) {
-
-        response["languages"][pair.first]
-                = pair.second;
-    }
-
-    return crow::response(response.dump(4));
-});
-    
-    app.port(18080).multithreaded().run();
-
+    app.port(portFromEnv()).multithreaded().run();
     return 0;
 }

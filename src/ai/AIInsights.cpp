@@ -1,77 +1,97 @@
 #include "AIInsights.h"
 
-#include <iostream>
-#include <map>
+#include <cmath>
 
-void AIInsights::generateInsights(
-        const std::vector<Repo>& repos) {
+namespace {
 
-    int totalStars = 0;
+std::string percent(double fraction) {
+    return std::to_string(static_cast<int>(std::lround(fraction * 100))) + "%";
+}
 
-    int totalForks = 0;
+}  // namespace
 
-    std::map<std::string, int> languageCount;
-
-    for(const auto& repo : repos) {
-
-        totalStars += repo.stars;
-
-        totalForks += repo.forks;
-
-        languageCount[repo.language]++;
+std::vector<Insight> AIInsights::generateInsights(const std::vector<Repo>& repos) const {
+    std::vector<Insight> out;
+    if (repos.empty()) {
+        out.push_back({"portfolio", "suggestion",
+                       "No public repositories yet. Publishing a first project is the best place to start."});
+        return out;
     }
 
-    std::cout << "\n===== AI INSIGHTS =====\n";
+    const ProfileSummary s = analyzer_.summarize(repos);
 
-    // Popularity Insight
-    if(totalStars > 5000) {
-
-        std::cout
-        << "- Strong open-source popularity detected"
-        << std::endl;
+    // Popularity
+    if (s.totalStars >= 5000) {
+        out.push_back({"popularity", "positive", "Strong open-source popularity: " +
+                       std::to_string(s.totalStars) + " stars across all repositories."});
+    } else if (s.totalStars >= 100) {
+        out.push_back({"popularity", "positive", "Growing recognition with " +
+                       std::to_string(s.totalStars) + " total stars."});
+    } else {
+        out.push_back({"popularity", "suggestion",
+                       "Few stars so far. A clear README, screenshots and a live demo help projects get noticed."});
     }
 
-    // Fork Insight
-    if(totalForks > 1000) {
-
-        std::cout
-        << "- High community engagement through forks"
-        << std::endl;
+    // Star concentration
+    const Repo top = analyzer_.getTopRepository(repos);
+    if (s.totalStars >= 20 && top.stars * 2 > s.totalStars) {
+        double share = static_cast<double>(top.stars) / s.totalStars;
+        out.push_back({"popularity", "neutral", "\"" + top.name + "\" holds " + percent(share) +
+                       " of all stars: the profile is anchored by one flagship project."});
     }
 
-    // Language Insight
-    std::string dominantLanguage = "Unknown";
-
-    int maxCount = 0;
-
-    for(const auto& pair : languageCount) {
-
-        if(pair.second > maxCount) {
-
-            maxCount = pair.second;
-
-            dominantLanguage = pair.first;
+    // Activity
+    if (s.originalRepos > 0) {
+        double activeShare = static_cast<double>(s.activeRepos) / s.originalRepos;
+        if (s.activeRepos == 0) {
+            out.push_back({"activity", "suggestion",
+                           "No original repository has been updated in the last 90 days."});
+        } else if (activeShare >= 0.5) {
+            out.push_back({"activity", "positive", "Highly active: " + std::to_string(s.activeRepos) +
+                           " of " + std::to_string(s.originalRepos) +
+                           " original repositories were updated in the last 90 days."});
+        } else {
+            out.push_back({"activity", "neutral", std::to_string(s.activeRepos) + " of " +
+                           std::to_string(s.originalRepos) +
+                           " original repositories were updated in the last 90 days."});
         }
     }
 
-    std::cout
-    << "- Most repositories are written in "
-    << dominantLanguage
-    << std::endl;
-
-    // Portfolio Diversity
-    if(languageCount.size() >= 4) {
-
-        std::cout
-        << "- Diverse technology portfolio detected"
-        << std::endl;
+    // Language focus
+    auto languages = analyzer_.getLanguageStats(repos);
+    languages.erase("Unknown");
+    if (!languages.empty()) {
+        int topCount = languages[s.topLanguage];
+        double share = static_cast<double>(topCount) / repos.size();
+        if (share >= 0.6) {
+            out.push_back({"focus", "neutral", "Specialist profile: " + percent(share) +
+                           " of repositories are written in " + s.topLanguage + "."});
+        } else {
+            out.push_back({"focus", "positive", "Most repositories are written in " + s.topLanguage +
+                           " (" + percent(share) + ")."});
+        }
+        if (languages.size() >= 4) {
+            out.push_back({"focus", "positive", "Diverse technology portfolio spanning " +
+                           std::to_string(languages.size()) + " languages."});
+        }
     }
 
-    // Productivity Insight
-    if(repos.size() >= 5) {
-
-        std::cout
-        << "- Active developer profile identified"
-        << std::endl;
+    // Community
+    if (s.totalForks >= 1000) {
+        out.push_back({"community", "positive", "High community engagement: " +
+                       std::to_string(s.totalForks) + " forks."});
     }
+    if (s.openIssues >= 50) {
+        out.push_back({"community", "suggestion", std::to_string(s.openIssues) +
+                       " open issues across repositories; triaging them could improve maintainability."});
+    }
+
+    // Portfolio composition
+    int forks = s.totalRepos - s.originalRepos;
+    if (forks * 2 > s.totalRepos) {
+        out.push_back({"portfolio", "suggestion", "More than half of the repositories (" +
+                       std::to_string(forks) + ") are forks. Original projects showcase skills better."});
+    }
+
+    return out;
 }

@@ -1,69 +1,58 @@
 #include "ReportExporter.h"
 
-#include <fstream>
-#include <iostream>
+#include <ctime>
+#include <sstream>
 
-void ReportExporter::exportTXTReport(
-        const std::vector<Repo>& repos) {
+namespace {
 
-       std::ofstream report("DevPulseReport.txt");
-
-       report << "===== DEVPULSE REPORT =====\n\n";
-
-       report << "Total Repositories: "
-              << repos.size()
-              << "\n\n";
-
-       for(const auto& repo : repos) {
-
-              report << "Repository: "
-                     << repo.name
-                     << "\n";
-
-              report << "Language: "
-                     << repo.language
-                     << "\n";
-
-              report << "Stars: "
-                     << repo.stars
-                     << "\n";
-
-              report << "Forks: "
-                     << repo.forks
-                     << "\n";
-
-              report << "Issues: "
-                     << repo.issues
-                     << "\n";
-
-              report << "--------------------------\n";
-       }
-
-       report.close();
-
-       std::cout
-       << "\nTXT Report Exported Successfully!\n";
+std::string csvField(const std::string& value) {
+    if (value.find_first_of(",\"\n\r") == std::string::npos) return value;
+    std::string escaped = "\"";
+    for (char c : value) {
+        if (c == '"') escaped += '"';
+        escaped += c;
+    }
+    return escaped + "\"";
 }
 
-void ReportExporter::exportCSVReport(
-        const std::vector<Repo>& repos) {
+std::string isoDate(std::time_t t) {
+    if (t == 0) return "";
+    char buf[11];
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d", &tm);
+    return buf;
+}
 
-       std::ofstream csv("DevPulseReport.csv");
+}  // namespace
 
-       csv << "Repository,Language,Stars,Forks,Issues\n";
+std::string ReportExporter::toCSV(const std::vector<Repo>& repos) {
+    std::ostringstream csv;
+    csv << "Repository,Language,Stars,Forks,Open Issues,Fork,Last Push,URL\r\n";
+    for (const auto& repo : repos) {
+        csv << csvField(repo.name) << ',' << csvField(repo.language) << ',' << repo.stars << ','
+            << repo.forks << ',' << repo.issues << ',' << (repo.isFork ? "yes" : "no") << ','
+            << isoDate(repo.pushedAt) << ',' << csvField(repo.url) << "\r\n";
+    }
+    return csv.str();
+}
 
-       for(const auto& repo : repos) {
-
-              csv << repo.name << ","
-                  << repo.language << ","
-                  << repo.stars << ","
-                  << repo.forks << ","
-                  << repo.issues
-                  << "\n";
-       }
-
-       csv.close();
-
-       std::cout
-       << "CSV Report Exported Successfully!\n";
+std::string ReportExporter::toText(const std::string& username, const std::vector<Repo>& repos) {
+    std::ostringstream out;
+    out << "===== ESPRESSOENGINE REPORT: " << username << " =====\n\n";
+    out << "Total repositories: " << repos.size() << "\n\n";
+    for (const auto& repo : repos) {
+        out << "Repository: " << repo.name << (repo.isFork ? " (fork)" : "") << "\n"
+            << "Language:   " << repo.language << "\n"
+            << "Stars:      " << repo.stars << "\n"
+            << "Forks:      " << repo.forks << "\n"
+            << "Issues:     " << repo.issues << "\n"
+            << "Last push:  " << isoDate(repo.pushedAt) << "\n"
+            << "--------------------------\n";
+    }
+    return out.str();
 }
